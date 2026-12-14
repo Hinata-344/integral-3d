@@ -4,8 +4,8 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
 const $ = id => document.getElementById(id);
 const RED = 0xF12B34, PALE = 0xF9A0A5, INK = 0x1F1A1B, PI = Math.PI;
-let F = make('x(2-x)','0','2','shell');
-const S = { mode:'shell', step:1, n:8, t:1, pick:0.6, playing:false };
+let F = make('x(2-x)','0','0','2','shell');
+const S = { mode:'shell', step:1, n:8, t:1, pick:0.6, playing:false, speed:1, tour:false };
 
 const renderer = new THREE.WebGLRenderer({ canvas:$('c'), antialias:true, preserveDrawingBuffer:true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -61,7 +61,8 @@ function shell(r, d, h, unroll, color) {
 const fmt = v => v.toFixed(3);
 const esc = t => t.replace(/[&<>]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
 const integral = () => `<span class="int">∫<sup>${esc(F.bText)}</sup><sub>${esc(F.aText)}</sub></span>`;
-const formula = () => S.mode==='shell' ? `V = 2π ${integral()} x |f(x)| dx` : `V = π ${integral()} {f(x)}² dx`;
+const formula = () => S.mode==='shell' ? `V = 2π ${integral()} x |${F.two?'f(x) − g(x)':'f(x)'}| dx`
+  : F.two ? `V = π ${integral()} (外半径² − 内半径²) dx` : `V = π ${integral()} {f(x)}² dx`;
 const total = () => `${fmt(F.V)}(= ${fmt(F.V/PI)}π)`;
 const row = (k,v) => `<dt>${k}</dt><dd>${v}</dd>`;
 
@@ -77,69 +78,79 @@ function build() {
     group.add(line([new THREE.Vector3(0,shellMode&&!F.neg?0:-L,0), new THREE.Vector3(0,L,0)], 0x8d8486));
     group.add(label('x', new THREE.Vector3(L+.25,0,0)), label('y', new THREE.Vector3(0,L+.25,0)));
   }
-  const curve = []; for (let i=0;i<=80;i++) { const x=F.a+(F.b-F.a)*i/80; curve.push(new THREE.Vector3(x*k, F.f(x)*k, 0)); }
+  const sample = fn => Array.from({length:161}, (_,i) => { const x = i===160 ? F.b : F.a+(F.b-F.a)*i/160; return new THREE.Vector3(x*k, fn(x)*k, 0); });
+  const curve = sample(F.f), base = sample(F.low);
+  const curves = () => F.two ? [line(curve, INK), line(base, INK)] : [line(curve, INK)];
   const region = () => {
     const pos=[], idx=[];
-    curve.forEach((p,i)=>{ pos.push(p.x,0,0, p.x,p.y,0); if (i) { const j=2*i; idx.push(j-2,j-1,j, j,j-1,j+1); } });
+    curve.forEach((p,i)=>{ pos.push(p.x,base[i].y,0, p.x,p.y,0); if (i) { const j=2*i; idx.push(j-2,j-1,j, j,j-1,j+1); } });
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos,3)); g.setIndex(idx); g.computeVertexNormals();
     return new THREE.Mesh(g, mat(RED,.75));
+  };
+  // 円板(穴があればドーナツ型)。軸はy方向
+  const washer = (ro, ri, t, color) => {
+    if (ri<1e-4) return new THREE.Mesh(new THREE.CylinderGeometry(ro, ro, t, 64), mat(color));
+    const pr = [[ri,-t/2],[ro,-t/2],[ro,t/2],[ri,t/2],[ri,-t/2]].map(([r,y])=>new THREE.Vector2(r,y));
+    let g = new THREE.LatheGeometry(pr, 64).toNonIndexed(); g.computeVertexNormals();
+    return new THREE.Mesh(g, mat(color));
   };
   let title='', body='';
   const V = F.V;
 
   if (S.step===1) {
-    group.add(region(), line(curve, INK));
+    group.add(region(), ...curves());
     const ang = Math.max(.001, S.t*2*PI);
     if (shellMode) {
-      const pr = [new THREE.Vector2(F.a*k,0), ...curve.map(p=>new THREE.Vector2(p.x,p.y)), new THREE.Vector2(F.b*k,0)];
+      const pr = [...curve, ...base.slice().reverse(), curve[0]].map(p=>new THREE.Vector2(p.x,p.y));
       const solid = lathe(pr, ang, mat(RED,.45)); solid.rotation.y = PI/2; // 開始面をxy平面に合わせる
       const end = region(); end.rotation.y = ang; group.add(solid, end);
     } else {
-      const pr = [new THREE.Vector2(0,F.a*k), ...curve.map(p=>new THREE.Vector2(p.y,p.x)), new THREE.Vector2(0,F.b*k)];
+      const cs = curve.map(p=>({ x:p.x, c:F.at(p.x/k) }));
+      const pr = [...cs.map(q=>new THREE.Vector2(q.c.ro*k, q.x)), ...cs.slice().reverse().map(q=>new THREE.Vector2(q.c.ri*k, q.x))];
+      pr.push(pr[0]);
       // Latheはy軸まわりなので、軸をx軸へ倒す。開始面はxy平面の+y側
       const solid = lathe(pr, ang, mat(RED,.45)); solid.rotation.y = -PI/2;
       const w = new THREE.Group(); w.rotation.z = -PI/2; w.add(solid);
       const end = region(); end.rotation.x = -ang; group.add(w, end);
     }
     title = `${shellMode?'y':'x'}軸のまわりに1回転`;
-    body = row('式', `y = ${esc(F.text)}`) + row('範囲', `${esc(F.aText)} ≦ x ≦ ${esc(F.bText)}`) + row('回転角', `${Math.round(S.t*360)}°`);
+    body = row('式', `y = ${esc(F.text)}`) + (F.two ? row('もう1本', `y = ${esc(F.text2)}`) : '') + row('範囲', `${esc(F.aText)} ≦ x ≦ ${esc(F.bText)}`) + row('回転角', `${Math.round(S.t*360)}°`);
   }
 
   if (S.step===2) {
     const shown = Math.min(S.n, Math.floor(S.t*S.n + 1e-6));
     let sum=0;
     for (let i=0;i<shown;i++) {
-      const x = F.a+(i+.5)*dx, y = F.f(x), col = i%2 ? PALE : RED;
+      const x = F.a+(i+.5)*dx, q = F.at(x), col = i%2 ? PALE : RED;
       if (shellMode) {
-        sum += 2*PI*x*Math.abs(y)*dx;
-        const m = shell(x*k, dx*k, Math.abs(y)*k, 0, col); if (y<0) m.position.y = y*k; group.add(m);
+        sum += 2*PI*x*(q.hi-q.lo)*dx;
+        const sh = shell(x*k, dx*k, (q.hi-q.lo)*k, 0, col); sh.position.y = q.lo*k; group.add(sh);
       } else {
-        sum += PI*y*y*dx;
-        const c = new THREE.Mesh(new THREE.CylinderGeometry(Math.abs(y*k), Math.abs(y*k), dx*k*.94, 64), mat(col));
-        c.rotation.z = PI/2; c.position.x = x*k; group.add(c);
+        sum += PI*(q.ro*q.ro-q.ri*q.ri)*dx;
+        const c = washer(q.ro*k, q.ri*k, dx*k*.94, col); c.rotation.z = PI/2; c.position.x = x*k; group.add(c);
       }
     }
-    group.add(line(curve.map(p=>p.clone().setZ(0)), INK));
+    group.add(...curves());
     title = shellMode ? '薄い筒を内側から順に重ねる' : '薄い円板を左から順に並べる';
     body = row('枚数', `${shown} / ${S.n}`) + row('ここまでの合計', `<b>${fmt(sum)}</b>`) + row('本当の体積', total())
          + (shown===S.n ? row('ずれ', fmt(Math.abs(sum-V))) : '');
   }
 
   if (S.step===3) {
-    const x = F.a + (F.b-F.a)*S.pick, y = F.f(x), d = (F.b-F.a)/24;
+    const x = F.a + (F.b-F.a)*S.pick, q = F.at(x), d = (F.b-F.a)/24, H = q.hi-q.lo;
     if (shellMode) {
-      const s = shell(x*k, d*k, Math.abs(y)*k, S.t, RED); if (y<0) s.position.y = y*k; group.add(s);
+      const sh = shell(x*k, d*k, H*k, S.t, RED); sh.position.y = q.lo*k; group.add(sh);
       title = '筒1枚を切り開くと、板になる';
-      body = row('横(円周) 2πx', fmt(2*PI*x)) + row('高さ |f(x)|', fmt(Math.abs(y))) + row('厚み dx', fmt(d)) + row('板の体積 2πx f(x) dx', `<b>${fmt(2*PI*x*Math.abs(y)*d)}</b>`);
+      body = row('横(円周) 2πx', fmt(2*PI*x)) + row(F.two?'高さ |f(x) − g(x)|':'高さ |f(x)|', fmt(H)) + row('厚み dx', fmt(d))
+           + row('板の体積 = 横 × 高さ × 厚み', `<b>${fmt(2*PI*x*H*d)}</b>`);
     } else {
-      group.add(line(curve, INK), region());
-      const c = new THREE.Mesh(new THREE.CylinderGeometry(Math.abs(y*k), Math.abs(y*k), d*k, 64), mat(RED));
-      c.position.set(x*k, 0, 0);
-      // 抜き出して正面に向ける
-      c.position.z = S.t*(m*k+1.2);
+      group.add(...curves(), region());
+      const c = washer(q.ro*k, q.ri*k, d*k, RED);
+      c.position.set(x*k, 0, S.t*(m*k+1.2));
       c.rotation.set(0, S.t*PI/2, PI/2, 'YXZ'); group.add(c);
       title = '円板を1枚だけ抜き出す';
-      body = row('半径 |f(x)|', fmt(Math.abs(y))) + row('厚み dx', fmt(d)) + row('体積 π{f(x)}² dx', `<b>${fmt(PI*y*y*d)}</b>`);
+      body = row('外側の半径', fmt(q.ro)) + (q.ri>1e-9 ? row('穴の半径', fmt(q.ri)) : '') + row('厚み dx', fmt(d))
+           + row('体積', `<b>${fmt(PI*(q.ro*q.ro-q.ri*q.ri)*d)}</b>`);
     }
   }
   $('title').textContent = title; $('body').innerHTML = body;
@@ -176,15 +187,15 @@ function refresh(moveCamera) {
 const play = () => { S.t = 0; S.playing = true; refresh(true); };
 function apply(mode) {
   try {
-    F = make($('fx').value, $('a').value, $('b').value, mode);
-    S.mode = mode; $('err').textContent = ''; $('read').textContent = 'y = ' + F.text; play();
+    F = make($('fx').value, $('gx').value, $('a').value, $('b').value, mode);
+    S.mode = mode; $('err').textContent = ''; $('read').textContent = 'y = ' + F.text + (F.two ? ' と y = ' + F.text2 : ''); play();
   } catch (e) { $('err').textContent = e.message; }
 }
 $('mode').onclick = e => { if (e.target.dataset.v) apply(e.target.dataset.v); };
-$('step').onclick = e => { if (e.target.dataset.v) { S.step=+e.target.dataset.v; play(); } };
+$('step').onclick = e => { if (e.target.dataset.v) { S.tour=false; S.step=+e.target.dataset.v; play(); } };
 $('form').onsubmit = e => { e.preventDefault(); apply(S.mode); document.activeElement.blur(); };
 let field = $('fx');
-for (const id of ['fx','a','b']) $(id).onfocus = () => field = $(id);
+for (const id of ['fx','gx','a','b']) $(id).onfocus = () => field = $(id);
 $('keys').onpointerdown = e => e.preventDefault(); // 入力欄のカーソルを保つ
 $('keys').onclick = e => {
   const k = e.target.dataset.k; if (k===undefined) return;
@@ -193,23 +204,50 @@ $('keys').onclick = e => {
   else if (k==='clr') field.value = '';
   else field.setRangeText(k, from, to, 'end');
 };
-$('ex').onclick = e => { const d=e.target.dataset; if (d.f) { $('fx').value=d.f; $('a').value=d.a; $('b').value=d.b; apply(S.mode); } };
-$('play').onclick = () => { if (S.playing) S.playing=false; else { if (S.t>=1) S.t=0; S.playing=true; } refresh(false); };
+$('ex').onclick = e => { const d=e.target.dataset; if (d.f) { $('fx').value=d.f; $('gx').value=d.g||''; $('a').value=d.a; $('b').value=d.b; apply(S.mode); } };
+$('play').onclick = () => { S.tour=false; if (S.playing) S.playing=false; else { if (S.t>=1) S.t=0; S.playing=true; } refresh(false); };
 $('t').oninput = e => { S.playing=false; S.t=+e.target.value; refresh(S.step===3); };
 $('n').oninput = e => { S.n=+e.target.value; S.t=1; S.playing=false; refresh(false); };
 $('pick').oninput = e => { S.pick=+e.target.value; refresh(true); };
+$('tour').onclick = () => { S.tour=true; S.step=1; play(); };
+$('speed').onclick = () => { S.speed = S.speed===1 ? 2 : S.speed===2 ? .5 : 1; $('speed').textContent = `速さ ${S.speed}倍`; };
+$('home').onclick = () => view();
+$('front').onclick = () => { const t = controls.target, dist = camera.position.distanceTo(t); camera.position.set(t.x, t.y, t.z+dist); controls.update(); };
+$('big').onclick = () => { const on = document.body.classList.toggle('big'); $('big').textContent = on ? '元に戻す' : '大きく表示'; scrollTo(0,0); };
+$('save').onclick = () => { renderer.render(scene, camera); const a = document.createElement('a'); a.href = renderer.domElement.toDataURL('image/png'); a.download = 'kaitentai.png'; a.click(); };
+// 式をURLの # 以降に入れて共有する
+const share = () => new URLSearchParams({ f:$('fx').value, g:$('gx').value, a:$('a').value, b:$('b').value, m:S.mode }).toString();
+$('link').onclick = async () => {
+  apply(S.mode); if ($('err').textContent) return;
+  const base = location.protocol==='file:' ? 'https://hinata-344.github.io/integral-3d/' : location.origin+location.pathname;
+  const url = base + '#' + share();
+  try { await navigator.clipboard.writeText(url); $('msg').textContent = 'この式のリンクをコピーしました'; }
+  catch { prompt('このリンクをコピーしてください', url); }
+  setTimeout(() => $('msg').textContent = '', 3000);
+};
+function fromHash() {
+  const p = new URLSearchParams(location.hash.slice(1)); if (!p.get('f')) return;
+  $('fx').value=p.get('f'); $('gx').value=p.get('g')||''; $('a').value=p.get('a')||'0'; $('b').value=p.get('b')||'1';
+  apply(p.get('m')==='disk' ? 'disk' : 'shell');
+}
+addEventListener('hashchange', fromHash);
+if (location.protocol==='file:') $('dl').hidden = true; // 保存したファイルではダウンロード欄を出さない
 addEventListener('resize', resize);
 
 let last = performance.now();
 function loop(now) {
   const dt = Math.min(.05,(now-last)/1000); last = now;
   if (S.playing) {
-    S.t = Math.min(1, S.t + dt/(S.step===2 ? 5 : 3.5));
-    if (S.t>=1) S.playing = false;
-    refresh(S.step===3);
+    S.t = Math.min(1, S.t + S.speed*dt/(S.step===2 ? 5 : 3.5));
+    if (S.t>=1) {
+      S.playing = false;
+      if (S.tour && S.step<3) setTimeout(() => { if (S.tour) { S.step++; S.t=0; S.playing=true; refresh(true); } }, 900/S.speed);
+      else S.tour = false;
+    }
+    refresh(S.step===3 && S.playing);
   }
   controls.update(); renderer.render(scene, camera); requestAnimationFrame(loop);
 }
-resize(); refresh(true); requestAnimationFrame(loop);
+resize(); refresh(true); fromHash(); requestAnimationFrame(loop);
 new ResizeObserver(resize).observe($('stage'));
 window.__set = o => { Object.assign(S, o); refresh(true); renderer.render(scene,camera); };

@@ -75,23 +75,28 @@ export function parse(src) {
   return r;
 }
 // 範囲と式を確認して、体積を数値積分(シンプソン法)で求める
-export function make(src, aSrc, bSrc, mode) {
-  const g = parse(src), num = t => { const v = parse(t).f(NaN); if (!isFinite(v)) throw Error('範囲は数で入力してください(例: 0, 2, pi/2)'); return v; };
+export function make(src, src2, aSrc, bSrc, mode) {
+  const g = parse(src), g2 = parse(src2.trim() || '0'), two = !/^\s*0?\s*$/.test(src2);
+  const num = t => { const v = parse(t).f(NaN); if (!isFinite(v)) throw Error('範囲は数で入力してください(例: 0, 2, pi/2)'); return v; };
   const a = num(aSrc), b = num(bSrc);
   if (!(b>a)) throw Error('範囲は a より b を大きくしてください');
   if (Math.abs(a)>100 || Math.abs(b)>100) throw Error('範囲は -100 から 100 までです');
   if (mode==='shell' && a<0) throw Error('バウムクーヘン型は a を 0 以上にしてください');
-  const f = x => { let v=g.f(x); if (Number.isNaN(v)) v=g.f(x + (x<(a+b)/2?1:-1)*(b-a)*1e-9); return v; };
-  const N=4000, h=(b-a)/N; let m=0, sum=0, neg=false;
+  const safe = h => x => { let v=h.f(x); if (Number.isNaN(v)) v=h.f(x + (x<(a+b)/2?1:-1)*(b-a)*1e-9); return v; };
+  const f = safe(g), low = safe(g2);
+  // x における断面: 下端 lo, 上端 hi, 回転後の外半径 ro と内半径 ri
+  const at = x => { const u=f(x), v=low(x), ro=Math.max(Math.abs(u),Math.abs(v));
+    return { u, v, lo:Math.min(u,v), hi:Math.max(u,v), ro, ri: u*v>0 ? Math.min(Math.abs(u),Math.abs(v)) : 0 }; };
+  const N=4000, h=(b-a)/N; let m=0, sum=0, neg=false, size=0;
   for (let i=0;i<=N;i++) {
-    const x = i===N ? b : a+h*i, y = f(x);
-    if (!isFinite(y)) throw Error('この範囲に値が定まらない点があります');
-    if (Math.abs(y)>1000) throw Error('値が大きすぎます。範囲を狭くしてください');
-    if (y < -1e-9) neg = true;
-    m = Math.max(m,Math.abs(y));
+    const x = i===N ? b : a+h*i, c = at(x);
+    if (!isFinite(c.u) || !isFinite(c.v)) throw Error('この範囲に値が定まらない点があります');
+    if (c.ro>1000) throw Error('値が大きすぎます。範囲を狭くしてください');
+    if (c.lo < -1e-9) neg = true;
+    m = Math.max(m,c.ro); size = Math.max(size,c.hi-c.lo);
     const w = i===0||i===N ? 1 : i%2 ? 4 : 2;
-    sum += w*(mode==='shell' ? 2*Math.PI*x*Math.abs(y) : Math.PI*y*y);
+    sum += w*(mode==='shell' ? 2*Math.PI*x*(c.hi-c.lo) : Math.PI*(c.ro*c.ro-c.ri*c.ri));
   }
-  if (m<1e-6) throw Error('f(x) がずっと 0 です');
-  return { f, a, b, m, neg, V:sum*h/3, text:g.s, aText:aSrc.trim(), bText:bSrc.trim() };
+  if (size<1e-6) throw Error('囲まれる部分がありません');
+  return { f, low, at, two, a, b, m, neg, V:sum*h/3, text:g.s, text2:g2.s, aText:aSrc.trim(), bText:bSrc.trim() };
 }
