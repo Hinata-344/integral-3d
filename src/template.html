@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>回転体を目で見る積分</title>
+<style>
+:root{--red:#F12B34;--ink:#1F1A1B;--sub:#6b6163;--line:#e6dfe0;--bg:#f7f4f4}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,"Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.6}
+header{background:#fff;border-bottom:4px solid var(--red);padding:10px 14px}
+h1{font-size:18px;margin:0}
+.app{display:grid;gap:10px;padding:10px;max-width:1200px;margin:0 auto;grid-template-areas:"in" "stage" "ctl" "info"}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px}
+#form{grid-area:in}
+#stage{grid-area:stage;position:relative;height:52dvh;min-height:300px;padding:0;overflow:hidden}
+canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+#ctl{grid-area:ctl;display:flex;flex-direction:column;gap:10px}
+#info{grid-area:info}
+@media(min-width:820px){
+ .app{grid-template-columns:360px 1fr;grid-template-areas:"in stage" "ctl stage" "info stage";grid-template-rows:auto auto 1fr}
+ #stage{height:auto;min-height:calc(100dvh - 80px)}
+}
+.row{display:flex;gap:6px;align-items:center}
+.row[hidden]{display:none}
+.row>button{flex:1}
+button,input[type=text]{font:inherit;font-size:16px;color:var(--ink);background:#fff;border:1px solid #cfc6c8;border-radius:8px;padding:7px 10px}
+input[type=text]{min-width:0;width:100%;font-family:ui-monospace,Menlo,monospace}
+button[aria-pressed=true],button[type=submit]{background:var(--red);border-color:var(--red);color:#fff;font-weight:700}
+input[type=range]{flex:1;min-width:0;accent-color:var(--red)}
+label{font-size:14px;white-space:nowrap}
+#mode button{font-size:14px;padding:8px 4px}
+#keys{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;margin-top:8px}
+#keys button{padding:6px 0;font-size:15px}
+#keys [data-k=del],#keys [data-k=clr]{font-size:12px}
+summary{cursor:pointer;font-size:14px;font-weight:700;color:#b0121a;padding:6px 0}
+#formula b{white-space:nowrap}
+#ex{flex-wrap:wrap;margin-top:8px}
+#ex>button{flex:0 0 auto;font-size:13px;padding:3px 9px}
+#err{color:#b0121a;font-size:14px;font-weight:700}
+.hint{font-size:12px;color:var(--sub);margin:6px 0 0}
+#formula{font-size:19px;border-bottom:1px solid var(--line);padding-bottom:8px;margin-bottom:8px}
+.int{font-size:28px;vertical-align:middle;white-space:nowrap}
+.int sup,.int sub{font-size:11px}
+.int sup{vertical-align:14px}.int sub{margin-left:-.6em;vertical-align:-8px}
+#title{font-size:16px;margin:0 0 6px;border-left:5px solid var(--red);padding-left:8px}
+dl{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;margin:0;font-size:15px}
+dt{color:var(--sub)}dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+</style>
+</head>
+<body>
+<header><h1>回転体を目で見る積分</h1></header>
+<div class="app">
+<form id="form" class="card" autocomplete="off">
+<div class="row"><label for="fx">y =</label><input id="fx" type="text" value="x(2-x)" autocapitalize="off" spellcheck="false"></div>
+<div class="row" style="margin-top:8px"><input id="a" type="text" value="0" aria-label="範囲の始まり a"><label>≦ x ≦</label><input id="b" type="text" value="2" aria-label="範囲の終わり b"><button type="submit" style="flex:0 0 auto">表示</button></div>
+<div id="err" role="alert"></div>
+<p class="hint">読み取った式: <b id="read">y = x(2 - x)</b></p>
+<details><summary>数式キーを開く</summary><div id="keys"><button type="button" data-k="x">x</button><button type="button" data-k="^2">x²</button><button type="button" data-k="^">^</button><button type="button" data-k="√(">√</button><button type="button" data-k="(">(</button><button type="button" data-k=")">)</button><button type="button" data-k="sin(">sin</button><button type="button" data-k="cos(">cos</button><button type="button" data-k="tan(">tan</button><button type="button" data-k="log(">log</button><button type="button" data-k="e^">eˣ</button><button type="button" data-k="abs(">|x|</button><button type="button" data-k="π">π</button><button type="button" data-k="e">e</button><button type="button" data-k="+">+</button><button type="button" data-k="-">−</button><button type="button" data-k="*">×</button><button type="button" data-k="/">÷</button><button type="button" data-k="7">7</button><button type="button" data-k="8">8</button><button type="button" data-k="9">9</button><button type="button" data-k="4">4</button><button type="button" data-k="5">5</button><button type="button" data-k="6">6</button><button type="button" data-k="1">1</button><button type="button" data-k="2">2</button><button type="button" data-k="3">3</button><button type="button" data-k="0">0</button><button type="button" data-k=".">.</button><button type="button" data-k="del">1字消す</button><button type="button" data-k="clr">全消し</button></div></details>
+<div class="row" id="ex"><label>例</label><button type="button" data-f="x(2-x)" data-a="0" data-b="2">x(2−x)</button><button type="button" data-f="sin x" data-a="0" data-b="pi">sin x</button><button type="button" data-f="cos x" data-a="0" data-b="pi/2">cos x</button><button type="button" data-f="tan x" data-a="0" data-b="pi/4">tan x</button><button type="button" data-f="log x" data-a="1" data-b="e">log x</button><button type="button" data-f="e^x" data-a="0" data-b="1">eˣ</button><button type="button" data-f="√x" data-a="0" data-b="4">√x</button><button type="button" data-f="sin^2 x" data-a="0" data-b="pi">sin²x</button><button type="button" data-f="x sin x" data-a="0" data-b="pi">x sin x</button></div>
+<p class="hint">log は自然対数。常用対数は log10( )、底を指定するなら log_2( )。ほかに asin acos atan sinh cosh tanh sec csc cot cbrt も使用可。角度はラジアン。</p>
+</form>
+<main id="stage" class="card"><canvas id="c"></canvas></main>
+<div id="ctl" class="card">
+<div class="row" id="mode"><button type="button" data-v="shell">バウムクーヘン(y軸)</button><button type="button" data-v="disk">円板(x軸)</button></div>
+<div class="row" id="step"><button data-v="1">回転</button><button data-v="2">積み重ね</button><button data-v="3">1枚を見る</button></div>
+<div class="row"><button id="play" style="flex:0 0 72px">再生</button><input id="t" type="range" min="0" max="1" step="0.002" aria-label="アニメーションの進み"></div>
+<div class="row" id="nRow"><label>分割数 <span id="nv"></span></label><input id="n" type="range" min="3" max="80" step="1"></div>
+<div class="row" id="pickRow"><label>どの x の1枚</label><input id="pick" type="range" min="0.1" max="0.95" step="0.01" value="0.6"></div>
+</div>
+<section id="info" class="card"><div id="formula"></div><h2 id="title"></h2><dl id="body"></dl></section>
+</div>
+<script>/*JS*/</script>
+</body>
+</html>
